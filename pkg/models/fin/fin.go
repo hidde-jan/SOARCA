@@ -7,6 +7,8 @@
 package fin
 
 import (
+	"fmt"
+	"strings"
 	"time"
 
 	"soarca/pkg/core/capability"
@@ -73,6 +75,14 @@ type Record struct {
 	// until the enqueuing step's own timeout elapses (the job queue's
 	// lease mechanism, not this field, is what bounds that wait).
 	LastSeen time.Time `bson:"last_seen" json:"last_seen"`
+	// Stale is computed (never persisted - bson:"-") by pkg/api/fin's
+	// List/Get handlers, using the same staleness threshold as
+	// pkg/core/capability/fin.Capability's fail-fast liveness check: true
+	// once this Fin hasn't been seen (via /poll) in longer than that
+	// threshold, so a dashboard can flag it as likely no longer running
+	// without SOARCA having to actively expire or hide the registration
+	// itself.
+	Stale bool `bson:"-" json:"stale"`
 }
 
 // JobState is the single, aggregated outcome of one job — matching CACAO's
@@ -237,4 +247,34 @@ type ErrJobNotLeasedToFin struct {
 
 func (e ErrJobNotLeasedToFin) Error() string {
 	return "job " + e.JobId + " is not leased to fin " + e.FinId
+}
+
+// ErrNoCapableFin indicates a step was routed to the Fin fallback
+// capability, but no currently-registered Fin declares CapabilityType at
+// all - so waiting on the job queue (up to the step's own timeout) could
+// never possibly succeed. Returned immediately instead, without enqueuing.
+type ErrNoCapableFin struct {
+	CapabilityType string
+}
+
+func (e ErrNoCapableFin) Error() string {
+	return "no fin is registered for capability type " + e.CapabilityType
+}
+
+// ErrOnlyStaleCapableFins indicates at least one Fin declares
+// CapabilityType, but every one of them has not been seen (via /poll)
+// since well before StaleAfter - none of them is likely to still be
+// running to claim the job, so it is failed fast rather than left to
+// wait out the step's own timeout on a queue nothing is really polling.
+type ErrOnlyStaleCapableFins struct {
+	CapabilityType string
+	FinIds         []string
+	StaleAfter     time.Duration
+}
+
+func (e ErrOnlyStaleCapableFins) Error() string {
+	return fmt.Sprintf(
+		"every fin registered for capability type %s has not been seen in over %s (fin ids: %s); assuming none are still running",
+		e.CapabilityType, e.StaleAfter, strings.Join(e.FinIds, ", "),
+	)
 }
