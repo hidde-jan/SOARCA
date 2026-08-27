@@ -548,12 +548,20 @@ how CACAO itself only defines a single per-step outcome.
 ### 2.4 Liveness — the poll loop *is* the heartbeat
 No separate heartbeat endpoint needed: SOARCA updates `last_seen` for a
 `fin_id` on every `/poll` call, whether or not a job was returned. If a Fin
-stops polling for longer than a configured TTL (e.g. a few multiples of
-`poll_interval_seconds`), SOARCA expires its capabilities from the routing
-table automatically — a crashed Fin (which by definition can't send a
-graceful unregister) is cleaned up without any extra protocol surface. This
-is simpler than the heartbeat-plus-TTL design in the push variant, because
-polling for work and reporting liveness are the same call.
+stops polling for longer than a configured threshold (a few multiples of
+`poll_interval_seconds`), SOARCA does **not** remove its registration or
+capabilities from the routing table — a stale registration is left in
+place for operator visibility (surfaced as `stale: true` on
+`GET /api/v1/fins[/{fin_id}]`) rather than silently disappearing. What
+staleness *does* affect is new job dispatch: if every Fin currently
+registered for a job's capability `type` is stale, SOARCA fails that step
+immediately instead of enqueuing the job to wait out its own timeout
+unclaimed. A crashed Fin (which by definition can't send a graceful
+unregister) is therefore never mistaken for a live one, without any extra
+protocol surface or background reaper needed. This is simpler than the
+heartbeat-plus-TTL design in the push variant, because polling for work
+and reporting liveness are the same call.
+
 
 Important implementation note for Fin authors: **the poll loop must run
 independently of job execution** (its own thread/task, on its own
@@ -788,9 +796,10 @@ secrets.
   in this protocol that one Fin process maps to exactly one `type`, same
   as a GitLab Runner can be registered with several tags.
 - Liveness is **free** — every `/poll` call updates `last_seen`, so a
-  crashed Fin (which can't send a graceful unregister) is expired
-  automatically via TTL with no separate heartbeat mechanism. This fixes
-  the "dead Fins never leave the registry" gap entirely.
+  crashed Fin is flagged `stale` (never silently removed) and steps fail
+  fast instead of waiting on a job nothing will ever claim. This fixes
+  the "dead Fins never leave the registry" gap without a separate
+  heartbeat mechanism.
 - Job dispatch uses **long polling** with an explicit **lease/visibility
   timeout** per job, replacing today's hardcoded 1-second timeout with a
   configurable, per-job deadline that allows safe requeueing if a Fin
