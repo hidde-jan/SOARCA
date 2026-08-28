@@ -695,6 +695,7 @@ across them (sequentially, or in parallel across its own worker pool):
     {
       "type": "bash | http-api | ssh | ... ",
       "command": "string",
+      "command_b64": "string, optional (base64, e.g. for PowerShell -EncodedCommand-style commands)",
       "content": "string, optional",
       "content_b64": "string, optional",
       "headers": { "Header-Name": ["value"] }
